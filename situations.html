@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>路口決策練習｜左行練習所</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f2eb;color:#1d332c;font:16px/1.6 system-ui,sans-serif}main{max-width:970px;margin:auto;padding:22px}header,.actions,.info{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header{border-bottom:2px solid #315247;padding-bottom:12px}a{color:#215d47}h1{font-size:clamp(28px,5vw,42px);margin:22px 0 4px}h2{font-size:21px;margin:16px 0 6px}p{margin:8px 0 14px}canvas{display:block;width:100%;background:#dedfd2;border-radius:5px}.info{margin:15px 0}button,select{font:inherit;border:1px solid #809483;border-radius:5px;padding:8px 12px;color:#203d32;background:#fff;cursor:pointer}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #ba6b31;outline-offset:2px}#choices{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}#choices button{flex:1 1 180px;text-align:left}#choices .correct{background:#245642;color:#fff}#choices .wrong{background:#7c402c;color:white}#result{border-left:4px solid #607b6b;padding:5px 16px;margin:14px 0;background:#e7ebe1}#result[hidden]{display:none}#status{font-variant-numeric:tabular-nums}.legend{font-weight:600;margin-bottom:8px}.green{display:inline-block;background:#436f56;width:1em;height:.7em;border-radius:2px}small{color:#4f6659}
+</style></head><body><main><header><strong>左行練習所</strong><a href="index.html">返回駕駛練習</a></header>
+<h1>路口決策練習</h1><p>觀察上方俯視圖，替綠色小客車選擇下一步。</p>
+<div class="info"><label>情境　<select id="list"></select></label><small id="status"></small></div>
+<canvas id="view" width="800" height="280" aria-describedby="question" aria-label="交通情境動態俯視圖"></canvas>
+<h2 id="title"></h2><p id="question"></p><div id="choices"></div>
+<section id="result" aria-live="polite" hidden><strong id="verdict"></strong><p id="explanation"></p><a id="source"></a></section>
+<div class="actions"><button id="replay">重看情境</button><button id="next">下一個情境</button></div>
+</main><script src="situations.js"></script></body></html>

@@ -1,0 +1,10 @@
+# Local system files and Python cache
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# Browser exports from the simulator and workbenches
+右駕練習紀錄.json
+法規編審紀錄.json
+雪夜效能量測.json
+前後測研究摘要.json
