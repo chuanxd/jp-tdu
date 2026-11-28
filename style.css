@@ -5,3 +5,27 @@ aside textarea,aside input:not([type]){width:100%;font:inherit;padding:6px;borde
 #shortcuts{margin:14px 18px;color:#3b5b4c;font-size:13px}#limitSource{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media(max-width:520px){header{height:auto;min-height:60px;flex-wrap:wrap;padding-block:10px}nav a{margin-left:0;margin-right:10px}#limitSource{max-width:90px}}
 
 #winterBrief{font-size:13px}#review .legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}#review .legend span::before{content:'';display:inline-block;border-top:3px solid var(--series);width:12px;margin:0 6px 3px 0}
+
+.control-guide{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;padding:12px 18px;border-bottom:1px solid #dae1d9;font-size:13px}
+.control-guide strong,.control-guide output{display:block}
+.control-guide strong{margin-bottom:4px}
+.control-guide .main-keys{text-align:center;padding-inline:12px;border-inline:1px solid #dae1d9}
+.control-guide .hand:last-child{text-align:right}
+.control-guide output{color:#52675d;margin-top:3px}
+.control-guide output[data-active="true"]{color:#19613b;font-weight:700}
+.control-guide kbd{display:inline-block;min-width:1.5em;text-align:center;padding:0 3px;border:1px solid #c5cfc7;border-radius:4px;background:#f4f6f2;color:#203b2e;font:inherit;font-weight:650}
+.control-guide kbd:not(:first-child){margin-left:4px}
+.scene-head{flex-wrap:wrap}
+.scene-head #status{display:block}
+.scene-head .buttons{padding:0;gap:8px}
+.gear-pills{display:inline-flex;gap:4px;margin-top:4px}
+.gear-btn{padding:3px 9px;font-size:13px;font-weight:700;border-radius:4px;background:#244036;color:#c9ddd0;border:1px solid #3c6052}
+.gear-btn[data-active="true"]{background:#ddf79e;color:#143026;border-color:#ddf79e}
+.gear-btn[data-gear="B"][data-active="true"]{background:#f6c04e;color:#1f281d;border-color:#f6c04e}
+.gear-btn[data-gear="R"][data-active="true"]{background:#f06c5d;color:#fff;border-color:#f06c5d}
+#clearance[data-warn="true"],#gripStatus[data-warn="true"]{color:#ffb25b}
+.stalk-chip{background:#f4f6f2;color:#203b2e;border:1px solid #c5cfc7;padding:3px 7px;margin:2px 3px 2px 0;font-size:12px;border-radius:4px;font-weight:600}
+.stalk-chip:hover{background:#e4ece6}
+.check{display:flex;align-items:center;gap:6px}
+.check input{width:auto}
+@media(max-width:520px){.control-guide{gap:6px;padding-inline:8px}.control-guide .main-keys{padding-inline:6px}}

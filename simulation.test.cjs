@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {routes,initialState,pointAt,roadAt,step,outcome,sectionAt,scenarioActors,signalAspect,dt}=require('./simulation.js');
+const {routes,initialState,pointAt,roadAt,step,outcome,sectionAt,hazardsAt,effectiveGrip,scenarioActors,signalAspect,dt}=require('./simulation.js');
 function place(config,s,offset=-1.75) {
   const pose=pointAt(s,config,offset);
   return Object.assign(initialState(config),pose,{travelHeading:pose.heading});
@@ -165,4 +165,39 @@ test('a replay event records the speed limit and source of the frame where the e
   assert.equal(row.frame,state.frame);
   assert.equal(row.ruleVersion,state.ruleVersion);
   assert(row.speed>row.limit);
+});
+test('winterCity black-ice zone drops effective grip and lengthens stopping distance with ABS active',()=>{
+  const cfg={route:'winterCity',surface:'snow'};
+  assert.equal(effectiveGrip(80,cfg).blackIce,false);
+  assert.equal(effectiveGrip(132,cfg).blackIce,true);
+  assert(effectiveGrip(132,cfg).longitudinal<effectiveGrip(80,cfg).longitudinal);
+  const normal=place(cfg,80);normal.v=30/3.6;runUntil(normal,{brake:1},cfg,s=>s.v===0);
+  const ice=place(cfg,122);ice.v=30/3.6;
+  step(ice,{brake:1},cfg);
+  assert.equal(ice.onBlackIce,true);
+  assert.equal(ice.absActive,true);
+  runUntil(ice,{brake:1},cfg,s=>s.v===0);
+  assert(ice.brakingDistance>normal.brakingDistance*1.8);
+});
+test('B gear engine braking decelerates on snowy descents faster than D gear, and R gear reverses safely',()=>{
+  const cfg={route:'winterCity',surface:'snow'};
+  const inD=place(cfg,220);inD.v=9;
+  const inB=place(cfg,220);inB.v=9;
+  for(let i=0;i<120;i++){step(inD,{gear:'D'},cfg);step(inB,{gear:'B'},cfg);}
+  assert(inB.v<inD.v-1.2);
+  const rev=place(cfg,20);
+  for(let i=0;i<60;i++)step(rev,{gas:.5,gear:'R'},cfg);
+  assert(rev.v<0 && rev.s<20);
+  runUntil(rev,{brake:1,gear:'R'},cfg,s=>s.v===0);
+  assert.equal(rev.v,0);
+});
+test('softCurb allows coaching recovery on minor edge brush while strict mode still terminates',()=>{
+  const cfg={route:'basic',surface:'snow'};
+  const soft=place(cfg,15,-3.0);soft.v=4;
+  step(soft,{softCurb:true},cfg);
+  assert.equal(outcome(soft),'');
+  assert(soft.events.some(e=>e.code==='clearance'));
+  const strict=place(cfg,15,-3.0);strict.v=4;
+  step(strict,{softCurb:false},cfg);
+  assert.match(outcome(strict),/邊界/);
 });

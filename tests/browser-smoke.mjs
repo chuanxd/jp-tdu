@@ -11,32 +11,77 @@ await new Promise(r=>ws.onopen=r);
 let id=0;
 ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){callbacks.get(m.id)?.(m);callbacks.delete(m.id);} if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);};
 const call=(method,params={})=>new Promise(resolve=>{callbacks.set(++id,resolve);ws.send(JSON.stringify({id,method,params}));});
-async function run(expression){const m=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(m.result?.exceptionDetails)throw Error(m.result.exceptionDetails.exception?.description);return m.result?.result?.value;}
+async function run(expression){const m=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(m.result?.exceptionDetails)throw Error([m.result.exceptionDetails.exception?.description,...errors].join('\n'));return m.result?.result?.value;}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 await call('Runtime.enable');
 await call('Page.navigate',{url:pathToFileURL(directory+'index.html').href});await wait(800);
 console.log(await run('document.title+" "+el("courseTitle").textContent'));
+console.log(await run(`(()=>{
+ const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=440;
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});
+ const cfg={...config,weather:'rain',night:false,eye:1.3};
+ const sample={...initialState(cfg),time:.14,wiper:2};
+ function bladePositions(look){
+   drawScene(canvas,{...sample,look},cfg);
+   const row=ctx.getImageData(0,165,canvas.width,1).data;
+   return Array.from({length:canvas.width},(_,x)=>x).filter(x=>
+     row[x*4]===32&&row[x*4+1]===43&&row[x*4+2]===49);
+ }
+ const center=bladePositions(0);
+ for(const look of [-.4,.4]){
+   const panned=bladePositions(look),shift=-Math.sin(look)*350;
+   if(center.length<2||panned.length<2||Math.abs(panned[0]-center[0]-shift)>1||
+       Math.abs(panned.at(-1)-center.at(-1)-shift)>1)throw Error('wiper blades drift relative to the cockpit');
+ }
+ return 'wiper blades stay aligned with the cockpit when looking left and right';
+})()`));
 console.log(await run(`(async()=>{
+const waitFor=async predicate=>{
+  const deadline=performance.now()+4000;
+  while(!predicate()&&performance.now()<deadline)await new Promise(r=>setTimeout(r,25));
+  return predicate();
+};
 for(const route of Object.keys(routes)){
 el('route').value=route;el('route').dispatchEvent(new Event('change',{bubbles:true}));
 el('night').value='night';el('weather').value='snow';setup();
-el('action').click();await new Promise(r=>setTimeout(r,200));
-if(config.route!==route||mode!=='drive'||snapshots.length<2)throw Error('start '+route);
+el('action').click();
+if(!await waitFor(()=>config.route===route&&mode==='drive'&&snapshots.length>=2))throw Error('start '+route+' ('+mode+', '+snapshots.length+' frames)');
 el('action').click();if(mode!=='pause')throw Error('pause');
 el('action').click();el('finish').click();if(mode!=='review')throw Error('review');
 seek(0);el('retry').click();if(mode!=='drive')throw Error('retry');
 el('finish').click();}
 el('route').value='basic';setup();start();
-dispatchEvent(new KeyboardEvent('keydown',{code:controls.binds.gas}));
-await new Promise(r=>setTimeout(r,160));
-if(state.gas<=0||state.gas>=1)throw Error('keyboard ramp');
+const key=(code,type='keydown',repeat=false)=>dispatchEvent(new KeyboardEvent(type,{code,repeat,cancelable:true}));
+if(key('ArrowUp'))throw Error('driving arrow scrolled the page');
+if(!await waitFor(()=>state.gas>0)||snapshots[1].gas>=1)throw Error('keyboard ramp');
+key('ArrowUp','keyup');key('ArrowDown');key('ArrowLeft');
+if(controls.sample('keyboard').steer!==-1||controls.sample('keyboard').gas!==0||controls.sample('keyboard').brake!==1)throw Error('arrow steering and braking');
+key('ArrowLeft','keyup');key('ArrowRight');
+if(controls.sample('keyboard').steer!==1)throw Error('right arrow steering');
 dispatchEvent(new Event('blur'));if(mode!=='pause'||state.gas!==0)throw Error('focus loss');
+if(Object.values(controls.sample('keyboard')).some(Boolean))throw Error('focus loss left a key held');
 el('finish').click();
-// Change and exercise the gas binding using the normal settings panel.
-const original=controls.binds.gas;
+for(const [seat,left,cancel,right,wiper] of [
+  ['right','KeyI','KeyO','KeyP','KeyW'],['left','KeyQ','KeyW','KeyE','KeyO']
+]){
+  el('seat').value=seat;el('seat').dispatchEvent(new Event('change',{bubbles:true}));
+  const opposite=seat==='left'?'right':'left';
+  if(!el(seat+'Hand').textContent.endsWith('方向燈')||!el(opposite+'Hand').textContent.endsWith('雨刷'))throw Error('stalk guide '+seat);
+  start();
+  key(left);key(wiper);key(wiper,'keydown',true);
+  if(!await waitFor(()=>state.signal===-1&&state.wiper===1&&el(opposite+'Stalk').value.includes('間歇')))throw Error('left signal and wiper '+seat);
+  key(cancel);if(accessories.signal!==0||accessories.wiper!==1)throw Error('cancel signal '+seat);
+  key(right);if(accessories.signal!==1)throw Error('right signal '+seat);
+  key(wiper,'keyup');key(wiper);if(accessories.wiper!==2)throw Error('change wiper speed '+seat);
+  el('finish').click();
+}
+// Change an auxiliary shortcut while protecting both training layouts.
+const original=controls.binds.light;
+el('bindings').querySelector('button').click();key('KeyI');
+if(controls.binds.light!==original||!el('bindingStatus').textContent)throw Error('reserved stalk binding');
 el('bindings').querySelector('button').click();
-dispatchEvent(new KeyboardEvent('keydown',{code:'KeyU'}));if(controls.binds.gas!=='KeyU')throw Error('rebind');
-el('bindings').querySelector('button').click();dispatchEvent(new KeyboardEvent('keydown',{code:original}));
+key('KeyU');if(controls.binds.light!=='KeyU')throw Error('rebind');
+el('bindings').querySelector('button').click();key(original);
 // Synthetic Gamepad API fixture covers software channels independently of hardware certification.
 const pad={index:0,axes:[0],buttons:Array.from({length:8},()=>({value:0}))};
 Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[pad]});
@@ -60,7 +105,14 @@ const f=new File([JSON.stringify({version,session,config,commands,snapshots})],'
 const transfer=new DataTransfer();transfer.items.add(f);el('importRun').files=transfer.files;
 await el('importRun').onchange({target:el('importRun')});
 if(!el('importStatus').textContent.startsWith('已載入'))throw Error(el('importStatus').textContent);
-return Object.keys(routes).length+' routes, pause/resume/retry and replay import passed';
+if(config.seat!=='left'||controls.binds.wiper!=='KeyO')throw Error('left seat replay');
+const legacy={...config};delete legacy.seat;
+const legacyTransfer=new DataTransfer();
+legacyTransfer.items.add(new File([JSON.stringify({version,session,config:legacy,commands,snapshots})],'legacy.json'));
+el('importRun').files=legacyTransfer.files;
+await el('importRun').onchange({target:el('importRun')});
+if(!el('importStatus').textContent.startsWith('已載入')||config.seat!=='right'||controls.binds.wiper!=='KeyW')throw Error('legacy right seat replay');
+return Object.keys(routes).length+' routes, arrow controls, mirrored stalks, pause/resume/retry and both replay formats passed';
 })()`));
 await call('Page.navigate',{url:pathToFileURL(directory+'rules.html').href+'#stop'});await wait(500);
 console.log(await run("document.title+' '+document.querySelector('#results').innerText.slice(0,120)"));
