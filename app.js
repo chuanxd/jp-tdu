@@ -1,10 +1,19 @@
 'use strict';
+
 const el = id => document.getElementById(id);
 const snapshots = [], commands = [];
 const version = '2026-11-28.1';
 let session, config, state, mode = 'setup', last = 0, debt = 0, playing = false, playDebt = 0, drag = null;
 let accessories, firstBrakeFrame = -1, previousBrakeRun = null, guideOverlay = true, manualLook = 0;
 const defaults = () => ({ look: 0, wiper: 0, signal: 0, light: 0, beam: false, gear: 'D' });
+
+const labelsMap = {
+  lesson: { guide: '教學模式', exam: '測驗模式' },
+  night: { false: '日間', true: '夜間' },
+  weather: { clear: '晴朗', rain: '降雨', snow: '小雪', blizzard: '吹雪' },
+  surface: { dry: '乾柏油', wet: '濕地', snow: '壓實雪', ice: '結冰' },
+  seat: { right: '右駕', left: '左駕' }
+};
 
 function readConfig() {
   return {
@@ -28,16 +37,238 @@ function readConfig() {
 }
 const copy = obj => structuredClone(obj);
 
+// ============================================================================
+// Panel / Overlay Stack & Focus Management
+// ============================================================================
+const openPanels = [];
+
+function syncOverlayFlag() {
+  document.body.dataset.overlayOpen = openPanels.length > 0 ? 'true' : 'false';
+}
+
+function isPanelOpen(name) {
+  return openPanels.some(p => p.name === name);
+}
+
+function focusFallback() {
+  if (mode === 'pause') el('resumeBtn')?.focus({ preventScroll: true });
+  else if (mode === 'review') el('play')?.focus({ preventScroll: true });
+  else if (mode === 'setup') el('action')?.focus({ preventScroll: true });
+  else el('scene')?.focus({ preventScroll: true });
+}
+
+function openPanel(name, panelEl, { opener = document.activeElement, focusTarget = null, onClose = null } = {}) {
+  const existingIdx = openPanels.findIndex(p => p.name === name);
+  if (existingIdx >= 0) {
+    openPanels.splice(existingIdx, 1);
+  }
+  panelEl.hidden = false;
+  openPanels.push({ name, panelEl, opener, onClose });
+  syncOverlayFlag();
+  const target = focusTarget || panelEl.querySelector('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]');
+  if (target) target.focus({ preventScroll: true });
+}
+
+function closePanel(name, { restoreFocus = true } = {}) {
+  const idx = openPanels.findIndex(p => p.name === name);
+  if (idx < 0) return false;
+  const [entry] = openPanels.splice(idx, 1);
+  entry.panelEl.hidden = true;
+  entry.onClose?.();
+  syncOverlayFlag();
+  if (restoreFocus) {
+    if (openPanels.length) {
+      const top = openPanels.at(-1);
+      const t = top.panelEl.querySelector('button:not([disabled]), [tabindex]');
+      if (t) t.focus({ preventScroll: true });
+    } else if (entry.opener && entry.opener.isConnected && !entry.opener.hidden && entry.opener.offsetParent !== null) {
+      entry.opener.focus({ preventScroll: true });
+    } else {
+      focusFallback();
+    }
+  }
+  return true;
+}
+
+function closeTopPanel() {
+  if (!openPanels.length) return false;
+  const top = openPanels.at(-1);
+  if (top.name === 'reference' && handbook.hasBackStack()) {
+    handbook.goBackInPanel();
+    return true;
+  }
+  return closePanel(top.name);
+}
+
+function closeAllPanels({ restoreFocus = false } = {}) {
+  while (openPanels.length) {
+    const entry = openPanels.pop();
+    entry.panelEl.hidden = true;
+    entry.onClose?.();
+  }
+  syncOverlayFlag();
+  if (restoreFocus) focusFallback();
+}
+
+// ============================================================================
+// Mountable In-Cockpit Handbook Instance
+// ============================================================================
+function setReferenceExpanded(expanded) {
+  const drawer = el('referenceDrawer');
+  const btn = el('refExpandBtn');
+  drawer.classList.toggle('is-expanded', Boolean(expanded));
+  btn.textContent = expanded ? '收合為側面板' : '展開大閱讀區';
+  btn.setAttribute('aria-pressed', String(Boolean(expanded)));
+}
+
+const handbook = jpHandbook.mount(el('referenceBody'), {
+  standalone: false,
+  getScrollHost: () => el('referenceBody'),
+  onExpandChange: expanded => setReferenceExpanded(expanded),
+  onClose: () => closePanel('reference')
+});
+
+function openReference(opts = {}) {
+  // Enforce exam mode restriction: handbook & situations are locked during active exam
+  if (config?.lesson === 'exam' && (mode === 'drive' || mode === 'pause')) {
+    if (mode === 'pause') el('pauseReason').textContent = '測驗進行中不開放查閱手冊，請於交卷講評後查看。';
+    return false;
+  }
+
+  const opener = opts.opener || document.activeElement;
+  let returnLabel = '← 返回待出發';
+
+  if (mode === 'drive') {
+    pause('查閱教材中，車輛與課程時間已暫停', { silentFocus: true });
+    returnLabel = '← 返回暫停選單';
+  } else if (mode === 'pause') {
+    returnLabel = '← 返回暫停選單';
+  } else if (mode === 'review') {
+    playing = false;
+    el('play').textContent = '播放回放';
+    returnLabel = '← 返回課後講評';
+  } else if (mode === 'setup') {
+    returnLabel = isPanelOpen('course') ? '← 返回課程設定' : '← 返回待出發';
+  }
+
+  el('refBackBtn').textContent = returnLabel;
+  el('referenceTitle').textContent = opts.tab === 'situations' ? '路口決策練習' : '交通規則手冊';
+
+  openPanel('reference', el('referenceOverlay'), {
+    opener,
+    focusTarget: el('refBackBtn'),
+    onClose: () => {
+      handbook.stopAnimations();
+    }
+  });
+
+  handbook.open({
+    tab: opts.tab,
+    topicId: opts.topicId,
+    fallbackEvent: opts.fallbackEvent,
+    context: {
+      route: config.route,
+      routeName: routes[config.route].name,
+      date: config.date,
+      ruleVersion: state?.ruleVersion || ruleVersion,
+      surface: config.surface,
+      chains: config.chains
+    }
+  });
+  return true;
+}
+
+// ============================================================================
+// Responsive Cockpit Canvas Sizing
+// ============================================================================
+function resizeCanvas() {
+  const canvas = el('scene');
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 10 || rect.height < 10) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  let targetW = Math.round(rect.width * dpr);
+  let targetH = Math.round(rect.height * dpr);
+  const maxW = 1920, maxH = 1080;
+  if (targetW > maxW || targetH > maxH) {
+    const scale = Math.min(maxW / targetW, maxH / targetH);
+    targetW = Math.round(targetW * scale);
+    targetH = Math.round(targetH * scale);
+  }
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+    if (state) draw(mode === 'review' ? (snapshots[+el('timeline').value] || state) : state);
+  }
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => resizeCanvas()).observe(el('training'));
+}
+window.addEventListener('resize', resizeCanvas);
+
+// ============================================================================
+// Setup Summary & Controls Display
+// ============================================================================
+function updateSetupSummary() {
+  const badges = el('setupBadges');
+  badges.replaceChildren();
+  const items = [
+    [labelsMap.lesson[config.lesson], config.lesson === 'exam' ? 'is-exam' : ''],
+    [labelsMap.night[String(config.night)], ''],
+    [labelsMap.weather[config.weather], ''],
+    [labelsMap.surface[config.surface], ''],
+    [labelsMap.seat[config.seat], ''],
+    ['基準日 ' + config.date, '']
+  ];
+  if (config.route === 'winter' || config.surface === 'snow' || config.surface === 'ice') {
+    items.push([
+      config.chains ? '已裝雪鏈' : '未裝雪鏈',
+      config.route === 'winter' && !config.chains ? 'is-warn' : ''
+    ]);
+  }
+  for (const [text, cls] of items) {
+    const span = document.createElement('span');
+    span.className = 'cond-badge' + (cls ? ' ' + cls : '');
+    span.textContent = text;
+    badges.append(span);
+  }
+  el('setupDesc').textContent = routes[config.route].description;
+  const isWinter = config.route === 'winter';
+  el('winterBrief').hidden = !isWinter;
+  el('winterBriefDrawer').hidden = !isWinter;
+}
+
+function updateControlsModal() {
+  const key = name => controls.keyName(controls.binds[name]);
+  const isWasd = controls.getLayout() === 'wasd';
+  const signalHand = config.seat === 'right' ? '右手' : '左手';
+  const wiperHand = config.seat === 'right' ? '左手' : '右手';
+  const box = el('controlsSummary');
+  box.innerHTML =
+    '<dl>' +
+      '<dt>目前駕駛座</dt><dd>' + (config.seat === 'left' ? '左駕・左手方向燈／右手雨刷' : '右駕・右手方向燈／左手雨刷') + '</dd>' +
+      '<dt>行駛控制</dt><dd>' + (isWasd ? '<kbd>W</kbd> 加速　<kbd>S</kbd> 煞車　<kbd>A</kbd><kbd>D</kbd> 轉向' : '<kbd>↑</kbd> 加速　<kbd>↓</kbd> 煞車　<kbd>←</kbd><kbd>→</kbd> 轉向') + '</dd>' +
+      '<dt>' + signalHand + '・方向燈</dt><dd><kbd>' + key('leftSignal') + '</kbd> 左　<kbd>' + key('cancel') + '</kbd> 取消　<kbd>' + key('rightSignal') + '</kbd> 右' + (isWasd || config.seat === 'left' ? '' : '（另支援 <kbd>Z</kbd>/<kbd>C</kbd>/<kbd>X</kbd>）') + '</dd>' +
+      '<dt>' + wiperHand + '・雨刷</dt><dd><kbd>' + key('wiper') + '</kbd> 切換段速（關／間歇／低速／高速）</dd>' +
+      '<dt>轉頭觀察</dt><dd>' + (isWasd ? '<kbd>Q</kbd>/<kbd>E</kbd>' : '<kbd>A</kbd>/<kbd>D</kbd>') + ' 或在擋風玻璃拖曳滑鼠轉頭，右鍵或 <kbd>' + key('center') + '</kbd> 回正</dd>' +
+      '<dt>檔位與車燈</dt><dd><kbd>B</kbd> 引擎煞車　<kbd>' + (isWasd ? 'X' : 'R') + '</kbd> 靜止切倒車　<kbd>' + key('light') + '</kbd> 車燈　<kbd>' + key('beam') + '</kbd> 遠近燈</dd>' +
+      '<dt>輔助與暫停</dt><dd><kbd>G</kbd> 對齊參考線（測驗停用）　<kbd>Esc</kbd> 暫停或逐層關閉面板</dd>' +
+    '</dl>';
+  el('controlsMuteBtn').textContent = '音效：' + (simAudio.isMuted() ? '關' : '開');
+}
+
 function prepare() {
   config = readConfig();
+  document.body.dataset.seat = config.seat;
   state = initialState(config);
   accessories = defaults();
   manualLook = 0;
-  if (config.night) accessories.light = 2; // Auto-turn low beams on at night start for safety realism
+  if (config.night) accessories.light = 2;
   Object.assign(state, accessories, { eye: config.eye, fov: config.fov });
   el('courseTitle').textContent = routes[config.route].name;
-  el('winterBrief').hidden = config.route !== 'winter';
   el('hint').textContent = routes[config.route].description;
+  updateSetupSummary();
   showControls();
   draw(state);
 }
@@ -71,6 +302,7 @@ function showControls() {
       guide.append(btn);
     }
   }
+  updateControlsModal();
 }
 
 function updateGearUI(gear) {
@@ -93,7 +325,8 @@ function draw(s) {
   el('throttle').value = s.gas;
   el('brake').value = s.brake;
 
-  // Live left-side clearance readout (crucial RHD spatial feedback!)
+  el('lightStatus').textContent = s.light === 2 ? (s.beam ? '遠燈' : '近燈') : s.light === 1 ? '位置燈' : '關';
+
   const clr = road.leftClearance;
   const clrEl = el('clearance');
   clrEl.textContent = Number.isFinite(clr) ? clr.toFixed(2) + ' m' : '—';
@@ -102,7 +335,10 @@ function draw(s) {
   if (s.onBlackIce) { gripEl.textContent = '❄ 黑冰極滑'; gripEl.dataset.warn = 'true'; }
   else if (s.absActive) { gripEl.textContent = '⚠ ABS 介入'; gripEl.dataset.warn = 'true'; }
   else if (s.onSnowRut) { gripEl.textContent = '雪轍路段'; gripEl.dataset.warn = 'false'; }
-  else { gripEl.textContent = { dry: '乾地抓地佳', wet: '濕地降抓地', snow: '雪地低抓地', ice: '結冰極滑' }[config.surface] || '抓地正常'; gripEl.dataset.warn = 'false'; }
+  else {
+    gripEl.textContent = { dry: '乾地抓地佳', wet: '濕地降抓地', snow: '雪地低抓地', ice: '結冰極滑' }[config.surface] || '抓地正常';
+    gripEl.dataset.warn = 'false';
+  }
 
   updateGearUI(s.gear || accessories?.gear || 'D');
 
@@ -116,21 +352,62 @@ function draw(s) {
   }
 }
 
+function setAssistOpen(open) {
+  el('assistDrawer').hidden = !open;
+  el('toggleAssistBtn').setAttribute('aria-expanded', String(Boolean(open)));
+}
+
 function setMode(next) {
   mode = next;
+  document.body.dataset.mode = next;
+  const isExam = config?.lesson === 'exam';
+
   el('settings').disabled = next === 'drive' || next === 'pause';
   el('bindings').inert = next === 'drive';
   el('importRun').disabled = ['drive', 'pause'].includes(next);
-  el('review').hidden = next !== 'review';
+
+  el('setupDock').hidden = next !== 'setup';
+  el('driveCluster').hidden = next !== 'drive' && next !== 'review';
+  el('hudProgressRow').hidden = next === 'setup';
+  el('hintBanner').hidden = !(next === 'drive' && !isExam);
+
+  el('driveHandbookBtn').hidden = !(next === 'drive' && !isExam);
+  el('toggleAssistBtn').hidden = next !== 'drive';
+  el('drivePauseBtn').hidden = next !== 'drive';
+  el('openSituationsTop').hidden = next !== 'setup';
+  el('openSettingsTop').hidden = next === 'drive';
+
+  el('pauseOverlay').hidden = next !== 'pause';
+  el('pauseHandbookBtn').hidden = isExam;
+  el('pauseExamNote').hidden = !isExam;
   el('finish').hidden = !['drive', 'pause'].includes(next);
+
+  el('review').hidden = next !== 'review';
+
   el('status').textContent = { setup: '待出發', drive: '行駛中', pause: '已暫停', review: '講評回放' }[next];
-  el('action').textContent = { setup: '開始練習', drive: '暫停', pause: '繼續練習', review: '重新出發' }[next];
+  el('action').textContent = { setup: '開始練習', drive: '暫停', pause: '繼續駕駛', review: '重新出發' }[next];
+
+  if (next !== 'drive') {
+    simAudio.stop();
+    setAssistOpen(false);
+  }
+  if (next === 'drive' || next === 'review') {
+    closePanel('course', { restoreFocus: false });
+    closePanel('controls', { restoreFocus: false });
+  }
+  if (next === 'drive') {
+    closeAllPanels({ restoreFocus: false });
+  }
+
   playing = false;
   el('play').textContent = '播放回放';
-  if (next !== 'drive') simAudio.stop();
 }
 
-function setup() { setMode('setup'); prepare(); }
+function setup() {
+  closeAllPanels({ restoreFocus: false });
+  setMode('setup');
+  prepare();
+}
 
 el('settings').addEventListener('change', e => {
   if (e.target.id === 'route') {
@@ -138,7 +415,10 @@ el('settings').addEventListener('change', e => {
     if (r === 'winter' || r === 'winterCity') { el('weather').value = 'snow'; el('surface').value = 'snow'; }
     else if (r === 'city' || r === 'cityExam' || r === 'basic') { el('weather').value = 'clear'; el('surface').value = 'dry'; }
   }
-  if (!['drive', 'pause'].includes(mode)) setup();
+  if (!['drive', 'pause'].includes(mode)) {
+    setMode('setup');
+    prepare();
+  }
 });
 
 for (const id of ['eye', 'fov']) {
@@ -155,10 +435,14 @@ el('toggleGuide').onclick = () => {
   draw(mode === 'review' ? snapshots[+el('timeline').value] : state);
 };
 
-el('toggleMute').onclick = () => {
+function toggleMute() {
   simAudio.setMuted(!simAudio.isMuted());
-  el('toggleMute').textContent = '音效：' + (simAudio.isMuted() ? '關' : '開');
-};
+  const label = '音效：' + (simAudio.isMuted() ? '關' : '開');
+  el('toggleMute').textContent = label;
+  el('controlsMuteBtn').textContent = label;
+}
+el('toggleMute').onclick = toggleMute;
+el('controlsMuteBtn').onclick = toggleMute;
 
 for (const btn of document.querySelectorAll('.gear-btn')) {
   btn.onclick = () => {
@@ -173,25 +457,28 @@ for (const btn of document.querySelectorAll('.gear-btn')) {
   };
 }
 
-function pause(reason = '已暫停') {
+function pause(reason = '已暫停', { silentFocus = false } = {}) {
   if (mode !== 'drive') return;
   controls.clear();
   simAudio.stop();
   state.gas = state.brake = state.steer = 0;
   setMode('pause');
   el('hint').textContent = reason;
+  el('pauseReason').textContent = reason;
+  const road = roadAt(state, config);
+  el('pauseMeta').textContent = routes[config.route].name + ' · 已行駛 ' + Math.round(road.s) + ' m · 模擬時間 ' + state.time.toFixed(1) + ' 秒';
   draw(state);
+  if (!silentFocus) el('resumeBtn').focus({ preventScroll: true });
 }
 
 function toggle(key) {
   switch (key) {
-    case 'pause': pause(); break;
+    case 'pause': pause('學員暫停'); break;
     case 'leftSignal': accessories.signal = -1; break;
     case 'rightSignal': accessories.signal = 1; break;
     case 'cancel': accessories.signal = 0; break;
     case 'wiper':
       accessories.wiper = (accessories.wiper + 1) % 4;
-      // Classic LHD-in-RHD habit coaching: pressing wiper near an upcoming turn with no signal on!
       if (config.seat === 'right' && accessories.signal === 0 && config.weather === 'clear') {
         const nearTurn = routes[config.route].events.some(ev => ev.type === 'turn' && ev.s - state.s > -2 && ev.s - state.s < 32);
         if (nearTurn) {
@@ -218,7 +505,9 @@ function start(resume = false) {
   const cfg = resume ? config : readConfig();
   const neutral = controls.sample(cfg.device);
   if (!neutral || cfg.device === 'pad' && (neutral.gas > 0.03 || neutral.brake > 0.03)) {
-    el('hint').textContent = '請連接裝置並校正通道，放開兩個踏板後再開始。';
+    const msg = '請連接裝置並校正通道，放開兩個踏板後再開始。';
+    el('hint').textContent = msg;
+    if (mode === 'pause') el('pauseReason').textContent = msg;
     return false;
   }
   if (!resume) {
@@ -227,6 +516,7 @@ function start(resume = false) {
     snapshots.length = commands.length = 0;
     snapshots.push(copy(state));
   }
+  closeAllPanels({ restoreFocus: false });
   simAudio.start();
   controls.activate(toggle);
   setMode('drive');
@@ -237,16 +527,91 @@ function start(resume = false) {
   return true;
 }
 
+// ============================================================================
+// Button & Global Keyboard Event Wiring
+// ============================================================================
 el('action').onclick = () => mode === 'drive' ? pause() : start(mode === 'pause');
+el('drivePauseBtn').onclick = () => pause('學員暫停');
+el('resumeBtn').onclick = () => start(true);
+el('toggleAssistBtn').onclick = () => setAssistOpen(el('assistDrawer').hidden);
+
+el('openCourseBtn').onclick = () => {
+  if (isPanelOpen('course')) closePanel('course');
+  else openPanel('course', el('courseDrawer'), { opener: el('openCourseBtn'), focusTarget: el('route') });
+};
+el('closeCourseBtn').onclick = () => closePanel('course');
+
+el('openSettingsTop').onclick = () => {
+  if (isPanelOpen('settings')) closePanel('settings');
+  else openPanel('settings', el('settingsDrawer'), { opener: el('openSettingsTop'), focusTarget: el('closeSettingsBtn') });
+};
+el('closeSettingsBtn').onclick = () => closePanel('settings');
+
+el('openHandbookBtn').onclick = () => openReference({ tab: 'course', opener: el('openHandbookBtn') });
+el('openSituationsTop').onclick = () => openReference({ tab: 'situations', opener: el('openSituationsTop') });
+el('driveHandbookBtn').onclick = () => openReference({ tab: 'course', opener: el('resumeBtn') });
+el('pauseHandbookBtn').onclick = () => openReference({ tab: 'course', opener: el('pauseHandbookBtn') });
+el('reviewHandbookBtn').onclick = () => openReference({ tab: 'course', opener: el('reviewHandbookBtn') });
+el('winterChainBtn').onclick = () => openReference({ topicId: 'chains', opener: el('winterChainBtn') });
+el('winterChainDrawerBtn').onclick = () => openReference({ topicId: 'chains', opener: el('winterChainDrawerBtn') });
+
+el('refBackBtn').onclick = () => closePanel('reference');
+el('refExpandBtn').onclick = () => setReferenceExpanded(!el('referenceDrawer').classList.contains('is-expanded'));
+el('referenceOverlay').addEventListener('click', e => {
+  if (e.target === el('referenceOverlay')) closePanel('reference');
+});
+
+el('pauseControlsBtn').onclick = () => {
+  updateControlsModal();
+  openPanel('controls', el('controlsOverlay'), { opener: el('pauseControlsBtn'), focusTarget: el('closeControlsBtn') });
+};
+el('closeControlsBtn').onclick = () => closePanel('controls');
+el('controlsSettingsBtn').onclick = () => {
+  closePanel('controls', { restoreFocus: false });
+  openPanel('settings', el('settingsDrawer'), { opener: el('pauseControlsBtn'), focusTarget: el('closeSettingsBtn') });
+};
+el('controlsOverlay').addEventListener('click', e => {
+  if (e.target === el('controlsOverlay')) closePanel('controls');
+});
+
+el('toggleReviewDetails').onclick = () => {
+  const details = el('reviewDetails');
+  const nextOpen = details.hidden;
+  details.hidden = !nextOpen;
+  el('toggleReviewDetails').setAttribute('aria-expanded', String(nextOpen));
+  el('toggleReviewDetails').textContent = nextOpen ? '收合踏板與成績' : '展開踏板與成績';
+  if (nextOpen && snapshots.length) telemetry(snapshots);
+};
+
+el('backToSetupBtn').onclick = () => setup();
+
+// Layered Escape key handling: closes top-most panel layer by layer; never auto-resumes driving!
+window.addEventListener('keydown', e => {
+  if (e.code !== 'Escape') return;
+  if (openPanels.length) {
+    e.preventDefault();
+    closeTopPanel();
+    return;
+  }
+  if (mode === 'review' && !el('reviewDetails').hidden) {
+    e.preventDefault();
+    el('toggleReviewDetails').click();
+    return;
+  }
+  if (mode === 'drive' && !el('assistDrawer').hidden) {
+    // Esc in drive still pauses via input.js; if assist drawer was open, pause closes it cleanly.
+  }
+});
+
 window.addEventListener('blur', () => { pause('視窗失焦，輸入已清除'); playing = false; });
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause('分頁切至背景，模擬已暫停'); });
 window.addEventListener('gamepaddisconnected', event => {
   if (config.device === 'pad' && (!event.gamepad || controls.usesPad(event.gamepad.index))) {
     pause('裝置斷線，請重新連接並放開踏板');
   }
 });
 
-// Mouse drag to look left/right, right-click to smoothly snap back to center!
+// Mouse drag to look left/right, right-click to snap back to center
 el('scene').onpointerdown = e => {
   if (mode !== 'drive') return;
   if (e.button === 2) { manualLook = 0; accessories.look = 0; return; }
@@ -261,8 +626,14 @@ el('scene').onpointermove = e => {
   }
 };
 el('scene').onlostpointercapture = () => { drag = null; };
-el('scene').addEventListener('contextmenu', e => { e.preventDefault(); if (mode === 'drive') { manualLook = 0; accessories.look = 0; } });
+el('scene').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (mode === 'drive') { manualLook = 0; accessories.look = 0; }
+});
 
+// ============================================================================
+// Telemetry, Review & Replay
+// ============================================================================
 function telemetry(series) {
   const canvas = el('chart'), g = canvas.getContext('2d');
   g.clearRect(0, 0, canvas.width, canvas.height);
@@ -324,6 +695,7 @@ function brakingReport(frames, cfg) {
   };
 }
 const displayTime = t => t == null ? '未發生' : t.toFixed(1) + ' s';
+
 function sourceLesson(event) {
   if (event.code === 'yield' && event.rule.includes('43')) return 'stop';
   if (event.message.includes('閃') || event.code === 'yield' && event.rule.includes('第7')) return 'flashing';
@@ -335,6 +707,7 @@ function sourceLesson(event) {
 function review(reason) {
   controls.clear();
   simAudio.stop();
+  closeAllPanels({ restoreFocus: false });
   setMode('review');
   const road = roadAt(state, config);
   el('result').textContent = reason + '。課程基準日 ' + (config.date || '2026-11-28') + '，規則版本 ' + (state.ruleVersion || ruleVersion) + '。';
@@ -353,18 +726,39 @@ function review(reason) {
   el('timeline').max = snapshots.length - 1;
   el('events').replaceChildren();
   for (const event of state.events) {
+    const wrap = document.createElement('div');
+    wrap.className = 'event-item';
     const b = document.createElement('button');
+    b.type = 'button';
     b.className = 'event';
-    b.textContent = event.time.toFixed(1) + ' s　' + event.message + '　' + Math.round(event.speed) + ' km/h' + (event.limit ? '　上限 ' + event.limit + ' km/h（' + event.limitSource + '）' : '');
+    b.textContent = event.time.toFixed(1) + ' s · ' + event.message + ' · ' + Math.round(event.speed) + ' km/h' + (event.limit ? '（上限 ' + event.limit + '）' : '');
     b.onclick = () => { playing = false; el('play').textContent = '播放回放'; seek(Math.max(0, event.frame - 180)); };
-    el('events').append(b);
-    if (['stop', 'yield', 'red', 'rail', 'speed', 'signal', 'lane', 'light', 'chains', 'closure', 'clearance', 'headway', 'collision'].includes(event.code)) {
-      const a = document.createElement('a');
-      a.textContent = event.rule;
-      a.href = 'rules.html#' + encodeURIComponent(sourceLesson(event));
-      el('events').append(a);
+    wrap.append(b);
+
+    if (event.rule || event.code) {
+      const ruleBtn = document.createElement('button');
+      ruleBtn.type = 'button';
+      ruleBtn.className = 'event-rule-btn';
+      ruleBtn.textContent = '看規則';
+      ruleBtn.title = event.rule || '查閱對應規則';
+      ruleBtn.onclick = () => {
+        openReference({
+          topicId: sourceLesson(event),
+          opener: ruleBtn,
+          fallbackEvent: {
+            rule: event.rule,
+            message: event.message,
+            date: config.date || '2026-11-28',
+            ruleVersion: state.ruleVersion || ruleVersion,
+            code: event.code
+          }
+        });
+      };
+      wrap.append(ruleBtn);
     }
+    el('events').append(wrap);
   }
+
   firstBrakeFrame = snapshots.findIndex(s => s.brake > 0.02);
   el('prebrake').hidden = firstBrakeFrame < 0;
   el('compare').hidden = config.route !== 'braking';
@@ -374,6 +768,9 @@ function review(reason) {
     const distance = x => x === null ? '未停穩' : x.toFixed(2) + ' m';
     el('comparison').textContent = '前次／本次　煞車起點時間 ' + displayTime(old.onset) + ' ／ ' + displayTime(now.onset) + '，煞停距離 ' + distance(old.braking) + ' ／ ' + distance(now.braking) + '，越線量 ' + distance(old.overshoot) + ' ／ ' + distance(now.overshoot) + '。虛線為前次紀錄。';
   }
+  el('reviewDetails').hidden = true;
+  el('toggleReviewDetails').setAttribute('aria-expanded', 'false');
+  el('toggleReviewDetails').textContent = '展開踏板與成績';
   telemetry(snapshots);
   seek(snapshots.length - 1);
   el('hint').textContent = '選取事件可回到發生前三秒。';
@@ -414,6 +811,9 @@ el('export').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
+// ============================================================================
+// Fixed 1/60s Simulation Loop
+// ============================================================================
 function tick(now) {
   const elapsed = Math.min(0.15, Math.max(0, (now - last) / 1000));
   last = now;
@@ -428,7 +828,6 @@ function tick(now) {
           axes[key] = state[key] + Math.sign(axes[key] - state[key]) * Math.min(Math.abs(axes[key] - state[key]), rate * dt);
         }
       }
-      // Smooth quick-peek head turn with A/D (or Q/E in WASD mode)
       const peek = controls.peekDirection();
       const targetLook = peek !== 0 ? peek * 0.92 : manualLook;
       accessories.look += (targetLook - accessories.look) * Math.min(1, 10 * dt);
@@ -473,16 +872,27 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
-const assessment = new URLSearchParams(location.search).get('assessment');
-if (['city', 'cityExam'].includes(assessment)) { el('route').value = assessment; el('lesson').value = 'exam'; }
+// ============================================================================
+// URL Entry Points, Shortcuts & Replay Import
+// ============================================================================
+const params = new URLSearchParams(location.search);
+const assessment = params.get('assessment');
+if (['city', 'cityExam'].includes(assessment)) {
+  el('route').value = assessment;
+  el('lesson').value = 'exam';
+}
 
 function shortcuts() {
   const key = name => controls.keyName(controls.binds[name]);
   el('shortcuts').textContent = '車燈 ' + key('light') + '　遠近燈 ' + key('beam') + '　回正視線 ' + key('center') + '　引擎煞車 B　對齊線 G　暫停 Esc';
+  if (config) updateControlsModal();
 }
 document.addEventListener('bindingschange', shortcuts);
 shortcuts();
 setup();
+resizeCanvas();
+const initialTopic = params.get('topic');
+if (initialTopic) openReference({ topicId: initialTopic, opener: el('openHandbookBtn') });
 requestAnimationFrame(tick);
 
 el('importRun').onchange = async e => {

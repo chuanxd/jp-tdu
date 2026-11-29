@@ -1062,7 +1062,11 @@ const drawScene = (() => {
   // sculpted steering wheel, animated stalks, hood reference creases, and zero-drift wipers!
   function drawCockpit(c, w, h, s, cfg) {
     c.save();
-    c.scale(w / 1000, h / 440);
+    const sx = w / 1000;
+    const sy = h / 440;
+    const aspectFixY = sy > sx ? sx / sy : 1;
+    const aspectFixX = sx > sy ? sy / sx : 1;
+    c.scale(sx, sy);
     const shift = -Math.sin(s.look || 0) * 350;
     const eyeShift = ((cfg.eye || 1.3) - 1.3) * 45;
     const pitchShift = (s.pitch || 0) * 180;
@@ -1158,10 +1162,11 @@ const drawScene = (() => {
 
     // Center mirror hangs naturally slightly toward cabin center (upper-left in RHD, upper-right in LHD)
     const centerMirrorX = leftSeat ? 458 : 366;
-    roundRect(c, centerMirrorX + 82, -20, 11, 44, 3, '#253037');
-    drawMirror(centerMirrorX, 17, 176, 40, mirrorBuffers?.center, 0);
-    drawMirror(-3, 242, 82, 46, mirrorBuffers?.left, -1);
-    drawMirror(921, 239, 79, 48, mirrorBuffers?.right, 1);
+    const mirrorScaleY = Math.max(0.76, aspectFixY);
+    roundRect(c, centerMirrorX + 82, -20, 11, 44 * mirrorScaleY, 3, '#253037');
+    drawMirror(centerMirrorX, 17, 176, 40 * mirrorScaleY, mirrorBuffers?.center, 0);
+    drawMirror(-3, 242, 82, 46 * mirrorScaleY, mirrorBuffers?.left, -1);
+    drawMirror(921, 239, 79, 48 * mirrorScaleY, mirrorBuffers?.right, 1);
 
     // 5. Original smooth curved gradient dashboard + textured air vent louvers
     const dash = c.createLinearGradient(0, 302, 0, 440);
@@ -1195,7 +1200,9 @@ const drawScene = (() => {
 
     // 6. Original sleek Yaris Instrument Dome, Animated Stalks & Sculpted Steering Wheel
     c.save();
-    c.translate(wheelX, 0);
+    c.translate(wheelX, 440);
+    c.scale(aspectFixX, aspectFixY);
+    c.translate(0, -440);
     // Curved instrument binnacle dome
     c.beginPath();
     c.ellipse(0, 393, 121, 63, 0, Math.PI, Math.PI * 2);
@@ -1333,17 +1340,18 @@ const drawScene = (() => {
     if (alerts.length) {
       const a = alerts[0];
       c.save();
+      c.translate(500, 81);
+      c.scale(aspectFixX, aspectFixY);
       c.font = '700 14px system-ui,sans-serif';
       const tw = c.measureText(a.text).width + 30;
-      const bx = (1000 - tw) / 2;
       c.fillStyle = a.bg;
       c.globalAlpha = 0.92;
-      c.beginPath(); c.roundRect(bx, 66, tw, 30, 15); c.fill();
+      c.beginPath(); c.roundRect(-tw / 2, -15, tw, 30, 15); c.fill();
       c.globalAlpha = 1;
       c.fillStyle = '#ffffff';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.fillText(a.text, 500, 81);
+      c.fillText(a.text, 0, 0);
       c.restore();
     }
     c.restore();

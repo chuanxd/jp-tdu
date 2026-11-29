@@ -96,6 +96,9 @@ const controls = (() => {
       return;
     }
     if (!enabled) return;
+    if (document.body.dataset.overlayOpen === 'true') return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
     // Gear shift & guide overlay quick keys (safe alongside both layouts)
     if (e.code === 'KeyB') { e.preventDefault(); if (!e.repeat) callback('gearB'); return; }
     if (e.code === 'KeyG') { e.preventDefault(); if (!e.repeat) callback('toggleGuide'); return; }
