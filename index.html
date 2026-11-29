@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>左行練習所 · 日本右駕冬季 3D 模擬器</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/src/styles/main.css">
 </head>
 <body class="cockpit-app" data-mode="setup" data-seat="right">
   <main id="training" class="cockpit-stage">
@@ -245,10 +245,10 @@
         <section class="settings-group">
           <h3>工具與獨立頁面</h3>
           <div class="utility-links">
-            <a href="validation.html">驗收工作台 ↗</a>
-            <a href="audit.html">法規編審 ↗</a>
-            <a href="rules.html">獨立規則手冊 ↗</a>
-            <a href="situations.html">獨立路口情境 ↗</a>
+            <a href="./pages/validation.html">驗收工作台 ↗</a>
+            <a href="./pages/audit.html">法規編審 ↗</a>
+            <a href="./pages/rules.html">獨立規則手冊 ↗</a>
+            <a href="./pages/situations.html">獨立路口情境 ↗</a>
           </div>
         </section>
       </div>
@@ -336,13 +336,6 @@
     </section>
   </main>
 
-  <script src="simulation.js"></script>
-  <script src="assets/asphalt-01.js"></script>
-  <script src="assets/three.min.js"></script>
-  <script src="scene.js"></script>
-  <script src="audio.js"></script>
-  <script src="input.js"></script>
-  <script src="handbook.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="/src/pages/main.js"></script>
 </body>
 </html>

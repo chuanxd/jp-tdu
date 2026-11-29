@@ -130,3 +130,13 @@ $audit('restoreAudit').onchange=async e=>{
   e.target.value='';
 };
 search();summary();
+
+// Explicit hooks for browser smoke coverage; legal datasets remain top-level const bindings.
+Object.defineProperties(window, {
+  $audit: { value: $audit },
+  ledger: { get: () => ledger },
+  selected: { get: () => selected },
+  keyOf: { value: keyOf },
+  save: { value: save },
+  mergeReviews: { value: mergeReviews }
+});

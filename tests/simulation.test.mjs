@@ -1,6 +1,6 @@
-const test=require('node:test');
-const assert=require('node:assert/strict');
-const {routes,initialState,pointAt,roadAt,step,outcome,sectionAt,hazardsAt,effectiveGrip,scenarioActors,signalAspect,dt}=require('./simulation.js');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { routes, initialState, pointAt, roadAt, step, outcome, sectionAt, hazardsAt, effectiveGrip, scenarioActors, signalAspect, dt, vehicleFor, routeFor, frontProgress, vehicleModels, surfaces, blackIceGrip, ruleVersion } from '../src/core/simulation.js';
 function place(config,s,offset=-1.75) {
   const pose=pointAt(s,config,offset);
   return Object.assign(initialState(config),pose,{travelHeading:pose.heading});
@@ -200,4 +200,14 @@ test('softCurb allows coaching recovery on minor edge brush while strict mode st
   const strict=place(cfg,15,-3.0);strict.v=4;
   step(strict,{softCurb:false},cfg);
   assert.match(outcome(strict),/邊界/);
+});
+
+test('simulation ESM exports the shared contract', () => {
+  assert.equal(typeof vehicleFor, 'function');
+  assert.equal(typeof routeFor, 'function');
+  assert.equal(typeof frontProgress, 'function');
+  assert(vehicleModels.yaris);
+  assert(surfaces.snow);
+  assert(blackIceGrip.longitudinal > 0);
+  assert.match(ruleVersion, /^JP-training-/);
 });

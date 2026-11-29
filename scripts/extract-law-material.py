@@ -7,7 +7,8 @@ from pathlib import Path
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "public" / "data"
 LAW_API = "https://laws.e-gov.go.jp/api/2/law_data/"
 
 def text(node):
@@ -61,9 +62,9 @@ def extract(source, data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "national-material.js")
+    parser.add_argument("--output", type=Path, default=DATA_DIR / "national-material.js")
     args = parser.parse_args()
-    start = (ROOT / "rules.js").read_text(encoding="utf-8").split("const LAW_SOURCES = ", 1)[1]
+    start = (DATA_DIR / "rules.js").read_text(encoding="utf-8").split("const LAW_SOURCES = ", 1)[1]
     sources = json.JSONDecoder().raw_decode(start)[0]
     with ThreadPoolExecutor(max_workers=4) as pool:
         records = [item for source, document in zip(sources, pool.map(fetch, sources)) for item in extract(source, document)]

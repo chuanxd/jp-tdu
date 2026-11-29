@@ -1,34 +1,15 @@
-'use strict';
+
+import { loadLocalScript } from './law-data.js';
 
 // Reusable mountable Handbook component + lazy local script loader.
 // Used both inside the in-cockpit reference drawer (index.html) and on the standalone rules.html page.
-const jpHandbook = (() => {
-  const scriptPromises = new Map();
-
-  function loadLocalScript(src) {
-    if (scriptPromises.has(src)) return scriptPromises.get(src);
-    const p = new Promise((resolve, reject) => {
-      const existing = document.querySelector(`script[src="${src}"]`);
-      if (existing && existing.dataset.loaded === 'true') { resolve(); return; }
-      const s = document.createElement('script');
-      s.src = src;
-      s.async = false;
-      s.onload = () => { s.dataset.loaded = 'true'; resolve(); };
-      s.onerror = () => {
-        s.remove();
-        scriptPromises.delete(src);
-        reject(new Error('無法載入本機教材腳本：' + src));
-      };
-      document.head.append(s);
-    });
-    scriptPromises.set(src, p);
-    return p;
-  }
+export const jpHandbook = (() => {
+  let situationsModule;
 
   function hasCoreRules() { return typeof LAW_ARTICLES !== 'undefined' && typeof lessons !== 'undefined'; }
   function hasRegionalRules() { return typeof REGIONAL_RULES !== 'undefined'; }
   function hasNationalMaterial() { return typeof NATIONAL_MATERIAL !== 'undefined'; }
-  function hasSituations() { return typeof window.mountSituations === 'function'; }
+  function hasSituations() { return typeof situationsModule?.mountSituations === 'function'; }
 
   async function ensureCoreRules() {
     if (!hasCoreRules()) await loadLocalScript('rules.js');
@@ -42,7 +23,7 @@ const jpHandbook = (() => {
     if (!hasNationalMaterial()) await loadLocalScript('national-material.js');
   }
   async function ensureSituations() {
-    if (!hasSituations()) await loadLocalScript('situations.js');
+    if (!hasSituations()) situationsModule = await import('./situations.js');
   }
 
   const COURSE_TOPICS = {
@@ -147,6 +128,7 @@ const jpHandbook = (() => {
       navEl = container.querySelector('nav');
       searchBarEl = container.querySelector('#searchBar');
       queryEl = container.querySelector('#query');
+      loadingEl = container.querySelector('#loading');
       countEl = container.querySelector('#count');
       resultsEl = container.querySelector('#results');
       pagingEl = container.querySelector('#paging');
@@ -315,26 +297,14 @@ const jpHandbook = (() => {
     }
 
     function routeHash() {
-      if (!standalone) return;
-      refreshMaps();
-      const hash = decodeURIComponent(location.hash.slice(1));
-      if (hash.startsWith('article-') && articleMap?.has(hash.slice(8))) {
-        tab = 'articles';
-        focus = hash.slice(8);
-      } else if (hasCoreRules() && lessons.some(([id]) => id === hash)) {
-        tab = 'lessons';
-        focus = hash;
-      } else {
-        tab = tabs[hash] ? hash : 'lessons';
-        focus = '';
-      }
+      let hash = location.hash.slice(1);
+      try { hash = decodeURIComponent(hash); } catch {}
       page = 0;
       queryEl.value = '';
-      render();
+      render(hash);
     }
 
     function setLoading(message, retryFn = null) {
-      if (standalone) return;
       if (!message) {
         loadingEl.hidden = true;
         loadingEl.replaceChildren();
@@ -345,10 +315,8 @@ const jpHandbook = (() => {
       loadingEl.append(node('p', message));
       if (retryFn) {
         const row = node('div', null, 'row');
-        row.append(
-          makeBtn('重試載入', retryFn, 'primary'),
-          makeBtn('返回座艙', onClose)
-        );
+        row.append(makeBtn('重試載入', retryFn, 'primary'));
+        if (!standalone) row.append(makeBtn('返回座艙', onClose));
         loadingEl.append(row);
       }
     }
@@ -628,9 +596,59 @@ const jpHandbook = (() => {
       resultsEl.append(box);
     }
 
-    async function render() {
+    async function render(hash) {
       const token = ++renderToken;
+      const fromHash = hash !== undefined;
+      const requestedTab = fromHash ? (Object.hasOwn(tabs, hash) ? hash : 'lessons') : tab;
       stopSituations();
+
+      resultsEl.replaceChildren();
+      pagingEl.replaceChildren();
+      countEl.textContent = '';
+      if (fromHash) queryEl.disabled = true;
+
+      // Load data before resolving lesson and article fragments.
+      try {
+        if (requestedTab === 'situations') {
+          if (!hasSituations()) {
+            setLoading('載入本機路口情境模組中…');
+            await ensureSituations();
+          }
+        } else {
+          if (!hasCoreRules()) {
+            setLoading('載入本機交通手冊資料中（首次約 9 MB）…');
+            await ensureCoreRules();
+          }
+          if (requestedTab === 'regions' && !hasRegionalRules()) {
+            setLoading('載入本機 47 都道府縣地方規則中…');
+            await ensureRegionalRules();
+          }
+          if (requestedTab === 'material' && !hasNationalMaterial()) {
+            setLoading('載入本機附則與附件索引中…');
+            await ensureNationalMaterial();
+          }
+        }
+      } catch (err) {
+        if (token !== renderToken) return;
+        setLoading(err.message + '。請確認檔案完整後重試。', fromHash ? routeHash : () => render());
+        return;
+      }
+
+      if (token !== renderToken) return;
+      setLoading('');
+      refreshMaps();
+      if (fromHash) {
+        tab = requestedTab;
+        focus = '';
+        if (hash.startsWith('article-') && articleMap.has(hash.slice(8))) {
+          tab = 'articles';
+          focus = hash.slice(8);
+        } else if (lessons.some(([id]) => id === hash)) {
+          tab = 'lessons';
+          focus = hash;
+        }
+        queryEl.disabled = false;
+      }
 
       // Update navigation tabs
       navEl.replaceChildren();
@@ -652,44 +670,10 @@ const jpHandbook = (() => {
       }
 
       searchBarEl.hidden = tab === 'coverage' || tab === 'quiz' || tab === 'situations';
-      resultsEl.replaceChildren();
-      pagingEl.replaceChildren();
-      countEl.textContent = '';
-
-      // Lazy load required local scripts
-      try {
-        if (tab === 'situations') {
-          if (!hasSituations()) {
-            setLoading('載入本機路口情境模組中…');
-            await ensureSituations();
-          }
-        } else {
-          if (!hasCoreRules()) {
-            setLoading('載入本機交通手冊資料中（首次約 9 MB）…');
-            await ensureCoreRules();
-          }
-          if (tab === 'regions' && !hasRegionalRules()) {
-            setLoading('載入本機 47 都道府縣地方規則中…');
-            await ensureRegionalRules();
-          }
-          if (tab === 'material' && !hasNationalMaterial()) {
-            setLoading('載入本機附則與附件索引中…');
-            await ensureNationalMaterial();
-          }
-        }
-      } catch (err) {
-        if (token !== renderToken) return;
-        setLoading(err.message + '。請確認檔案完整後重試。', () => render());
-        return;
-      }
-
-      if (token !== renderToken) return;
-      setLoading('');
-      refreshMaps();
 
       if (tab === 'situations') {
         countEl.textContent = '互動俯視路口決策練習（本機離線載入）';
-        situationsInstance = window.mountSituations(resultsEl, {
+        situationsInstance = situationsModule.mountSituations(resultsEl, {
           initialState: situationState,
           onOpenReference: ({ lessonId, articleKey }) => {
             if (lessonId) pushNav('lessons', lessonId, { expand: false });

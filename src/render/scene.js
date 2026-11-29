@@ -1,4 +1,6 @@
-'use strict';
+import * as THREE from 'three';
+import asphaltUrl from '../assets/textures/asphalt-01.png';
+import { routes, pointAt, sectionAt, signalAspect, scenarioActors } from '../core/simulation.js';
 
 // True 3D Three.js / WebGL Japanese winter world paired with the refined Yaris
 // first-person cockpit interior, rounded-bezel live 3D mirrors, and unified windshield wipers.
@@ -22,6 +24,25 @@ const drawScene = (() => {
   const worldCache = new Map();
   const signTexCache = new Map();
   const roadTexCache = new Map();
+  let asphaltLuma = null;
+
+  const asphaltImage = typeof Image !== 'undefined' ? new Image() : null;
+  if (asphaltImage) asphaltImage.onload = () => {
+    const source = document.createElement('canvas');
+    source.width = 256;
+    source.height = 256;
+    const context = source.getContext('2d', { willReadFrequently: true });
+    context.drawImage(asphaltImage, 0, 0);
+    const rgba = context.getImageData(0, 0, 256, 256).data;
+    asphaltLuma = new Uint8Array(256 * 256);
+    for (let i = 0; i < asphaltLuma.length; i++) asphaltLuma[i] = rgba[i * 4];
+    for (const [key, texture] of roadTexCache) {
+      const [surface, noCenterLine, divided, isYellowCenter] = key.split('|');
+      paintRoadTexture(texture.image, surface, noCenterLine === '1', divided === '1', isYellowCenter === '1');
+      texture.needsUpdate = true;
+    }
+  };
+  if (asphaltImage) asphaltImage.src = asphaltUrl;
 
   function makeBuffer(w, h) {
     const cv = document.createElement('canvas');
@@ -31,7 +52,7 @@ const drawScene = (() => {
   }
 
   function initRenderer(w, h) {
-    if (glFailed || typeof THREE === 'undefined') return null;
+    if (glFailed) return null;
     if (!renderer) {
       try {
         glCanvas = document.createElement('canvas');
@@ -45,7 +66,7 @@ const drawScene = (() => {
         });
         renderer.setPixelRatio(1);
         renderer.setSize(w, h, false);
-        renderer.outputEncoding = THREE.sRGBEncoding;
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.06;
         mainCamera = new THREE.PerspectiveCamera(48, w / h, 0.12, 280);
@@ -72,10 +93,7 @@ const drawScene = (() => {
 
   // Decode bundled photographic asphalt luminance (Poly Haven Asphalt 01, CC0)
   // and blend with road surface conditions (dry, wet, snow w/ ruts, ice).
-  function getRoadTexture(surface, noCenterLine, divided, isYellowCenter) {
-    const key = [surface, noCenterLine ? 1 : 0, divided ? 1 : 0, isYellowCenter ? 1 : 0].join('|');
-    if (roadTexCache.has(key)) return roadTexCache.get(key);
-    const cv = document.createElement('canvas');
+  function paintRoadTexture(cv, surface, noCenterLine, divided, isYellowCenter) {
     cv.width = 512;
     cv.height = 512;
     const c = cv.getContext('2d');
@@ -89,8 +107,7 @@ const drawScene = (() => {
     c.fillStyle = `rgb(${br},${bg},${bb})`;
     c.fillRect(0, 0, 512, 512);
 
-    if (typeof asphaltPhotoLuma !== 'undefined') {
-      const raw = atob(asphaltPhotoLuma);
+    if (asphaltLuma) {
       const img = c.getImageData(0, 0, 512, 512);
       const d = img.data;
       const strength = surface === 'dry' ? 1.0 : surface === 'wet' ? 0.72 : surface === 'ice' ? 0.36 : 0.24;
@@ -98,8 +115,8 @@ const drawScene = (() => {
         const v = y < 256 ? y : 511 - y;
         for (let x = 0; x < 512; x++) {
           const u = x < 256 ? x : 511 - x;
-          const m = raw.charCodeAt(v * 256 + u);
-          const s2 = raw.charCodeAt(((u + 79) % 256) * 256 + ((v + 131) % 256));
+          const m = asphaltLuma[v * 256 + u];
+          const s2 = asphaltLuma[((u + 79) % 256) * 256 + ((v + 131) % 256)];
           const dev = (0.8 * (m - 81) + 0.2 * (s2 - 81)) * strength * 1.15;
           const i = 4 * (y * 512 + x);
           d[i] = clamp(d[i] + dev, 0, 255);
@@ -160,10 +177,20 @@ const drawScene = (() => {
       }
     }
 
+    return cv;
+  }
+
+  function getRoadTexture(surface, noCenterLine, divided, isYellowCenter) {
+    const key = [surface, noCenterLine ? 1 : 0, divided ? 1 : 0, isYellowCenter ? 1 : 0].join('|');
+    if (roadTexCache.has(key)) return roadTexCache.get(key);
+    const cv = document.createElement('canvas');
+    cv.width = 512;
+    cv.height = 512;
+    paintRoadTexture(cv, surface, noCenterLine, divided, isYellowCenter);
     const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.encoding = THREE.sRGBEncoding;
     tex.anisotropy = 4;
     roadTexCache.set(key, tex);
     return tex;
@@ -176,7 +203,7 @@ const drawScene = (() => {
     cv.height = h;
     drawFn(cv.getContext('2d'), w, h);
     const tex = new THREE.CanvasTexture(cv);
-    tex.encoding = THREE.sRGBEncoding;
+    tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     if (cacheKey) signTexCache.set(cacheKey, tex);
     return tex;
@@ -378,12 +405,13 @@ const drawScene = (() => {
       };
     }
 
-    const hemiLight = new THREE.HemisphereLight(0xdce8f4, snowy ? 0xc8d4de : 0x5c6858, 0.9);
+    // Three.js r155+ uses physically correct lighting; legacy ambient-style intensities need π scaling.
+    const hemiLight = new THREE.HemisphereLight(0xdce8f4, snowy ? 0xc8d4de : 0x5c6858, Math.PI * 0.9);
     scene.add(hemiLight);
-    const sunLight = new THREE.DirectionalLight(0xfff5e0, 0.95);
+    const sunLight = new THREE.DirectionalLight(0xfff5e0, Math.PI * 0.95);
     sunLight.position.set(45, 70, -35);
     scene.add(sunLight);
-    const ambientLight = new THREE.AmbientLight(0x8899aa, 0.35);
+    const ambientLight = new THREE.AmbientLight(0x8899aa, Math.PI * 0.35);
     scene.add(ambientLight);
 
     const groundMat = new THREE.MeshLambertMaterial({ color: snowy ? 0xdde5ec : 0x8da07c });
@@ -1390,9 +1418,9 @@ const drawScene = (() => {
     scene.background = new THREE.Color(skyHex);
     const fogDensity = isBlizzard ? 0.032 : isSnow ? 0.0085 : isRain ? 0.0075 : 0.0038;
     scene.fog = new THREE.FogExp2(skyHex, fogDensity);
-    world.hemiLight.intensity = cfg.night ? 0.25 : isBlizzard ? 0.78 : 0.96;
-    world.sunLight.intensity = cfg.night ? 0.14 : isSnow ? 0.55 : isRain ? 0.45 : 1.05;
-    world.ambientLight.intensity = cfg.night ? 0.16 : 0.36;
+    world.hemiLight.intensity = Math.PI * (cfg.night ? 0.25 : isBlizzard ? 0.78 : 0.96);
+    world.sunLight.intensity = Math.PI * (cfg.night ? 0.14 : isSnow ? 0.55 : isRain ? 0.45 : 1.05);
+    world.ambientLight.intensity = Math.PI * (cfg.night ? 0.16 : 0.36);
 
     for (const wm of world.windowNightMats) {
       wm.color.setHex(cfg.night ? 0xffdc8a : 0x5c7785);
@@ -1455,7 +1483,10 @@ const drawScene = (() => {
     world.carRig.updateMatrixWorld(true);
 
     const beamOn = state.light === 2 && Boolean(state.beam);
-    const hlIntensity = state.light === 2 ? (beamOn ? 4.4 : 2.8) : state.light === 1 ? 0.65 : 0;
+    // Keep the per-emitter intensity in a realistic candela range. At decay=1.12,
+    // Three r187 applies 1 / max(d^decay, 0.01), then the diffuse BRDF divides
+    // irradiance by PI; 2800 cd would therefore overwhelm nearby snow.
+    const hlIntensity = state.light === 2 ? (beamOn ? 180 : 120) : state.light === 1 ? 35 : 0;
     for (const spot of world.headLights) {
       spot.intensity = cfg.night ? hlIntensity : hlIntensity * 0.18;
       spot.distance = beamOn ? 115 : 58;
@@ -1544,3 +1575,5 @@ const drawScene = (() => {
     drawCockpit(ctx2d, w, h, state, cfg);
   };
 })();
+
+export { drawScene };

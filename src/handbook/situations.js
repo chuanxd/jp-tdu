@@ -1,6 +1,4 @@
-'use strict';
-
-(() => {
+export function mountSituations(container, options = {}) {
   const trafficAct = 'https://laws.e-gov.go.jp/law/335AC0000000105';
   const order = 'https://laws.e-gov.go.jp/law/335CO0000000270';
   const lessons = [
@@ -64,7 +62,7 @@
     }
   ];
 
-  function mountSituations(container, options = {}) {
+  function mountSituationsImpl(container, options = {}) {
     const standalone = Boolean(options.standalone);
     const onOpenReference = options.onOpenReference || null;
 
@@ -323,9 +321,5 @@
     };
   }
 
-  window.mountSituations = mountSituations;
-
-  if (document.getElementById('view') && document.getElementById('list')) {
-    mountSituations(document.body, { standalone: true });
-  }
-})();
+  return mountSituationsImpl(container, options);
+}

@@ -1,7 +1,7 @@
 // Run against an isolated Chromium test profile. The test navigates its first tab.
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-const directory = fileURLToPath(new URL('../', import.meta.url));
+const baseUrl = new URL(process.argv[3] || 'http://127.0.0.1:4173/');
+assert(['http:', 'https:'].includes(baseUrl.protocol), 'Pass an HTTP base URL.');
 const port = Number(process.argv[2]);
 assert(Number.isInteger(port) && port > 0 && port < 65536, 'Pass the loopback DevTools port of the test browser.');
 const tabs = await (await fetch('http://127.0.0.1:' + port + '/json')).json();
@@ -22,7 +22,7 @@ async function run(expression) {
 }
 const wait = ms => new Promise(r => setTimeout(r, ms));
 await call('Runtime.enable');
-await call('Page.navigate', { url: pathToFileURL(directory + 'index.html').href });
+await call('Page.navigate', { url: new URL('./index.html', baseUrl).href });
 await wait(900);
 console.log(await run('document.title+" "+el("courseTitle").textContent'));
 
@@ -258,15 +258,30 @@ return 'cockpit handbook, pause freeze, focus restore, situations back-stack, re
 })()`));
 
 // 4. Standalone pages & deep links
-await call('Page.navigate', { url: pathToFileURL(directory + 'rules.html').href + '#stop' }); await wait(500);
-console.log(await run("document.title+' '+document.querySelector('#results').innerText.slice(0,120)"));
-await call('Page.navigate', { url: pathToFileURL(directory + 'rules.html').href + '#article-335AC0000000105-43' }); await wait(300);
+async function openRules(hash, selector) {
+  const url = new URL('./pages/rules.html', baseUrl);
+  // Each case opens a fresh document, even if its law scripts are cached.
+  url.searchParams.set('smoke', hash);
+  url.hash = hash;
+  await call('Page.navigate', { url: url.href });
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (await run(`location.href === ${JSON.stringify(url.href)} && Boolean(document.querySelector(${JSON.stringify(selector)}))`)) return;
+    await wait(50);
+  }
+  throw Error('standalone handbook did not render #' + hash);
+}
+
+await openRules('stop', '#results article#stop.hb-card-focus');
+assert.equal(await run("document.querySelectorAll('#results article').length"), 1);
+console.log('lesson deep link passed');
+await openRules('article-335AC0000000105-43', '#results details[open]');
 console.log(await run(`(()=>{
   const openDetail = document.querySelector('#results details[open]');
   if (!openDetail || !openDetail.innerText.includes('指定場所における一時停止')) throw Error('article deep link failed');
   return 'article deep link passed';
 })()`));
-await call('Page.navigate', { url: pathToFileURL(directory + 'rules.html').href + '#regions' }); await wait(250);
+await openRules('regions', '#results article h4');
 console.log(await run(`(()=>{
   const query = document.querySelector('#query');
   query.value = '鹿児島県'; query.dispatchEvent(new Event('input'));
@@ -274,13 +289,13 @@ console.log(await run(`(()=>{
   if (REGIONAL_RULES.length !== 47 || new Set(REGIONAL_RULES.map(r => r.region)).size !== 47) throw Error('regional source coverage');
   return '47 distinct official regional sources and local article search passed';
 })()`));
-await call('Page.navigate', { url: pathToFileURL(directory + 'rules.html').href + '#material' }); await wait(250);
+await openRules('material', '#results details');
 console.log(await run(`(()=>{
   if (NATIONAL_MATERIAL.length !== 550) throw Error('official supplementary data missing');
   const item = document.querySelector('#results details'); item.open = true;
   return new Promise((resolve, reject) => setTimeout(() => item.querySelector('a')?.href.includes('/law_file/xml/') ? resolve('pinned supplementary material passed') : reject(Error('pinned XML link missing')), 30));
 })()`));
-await call('Page.navigate', { url: pathToFileURL(directory + 'situations.html').href }); await wait(250);
+await call('Page.navigate', { url: new URL('./pages/situations.html', baseUrl).href }); await wait(250);
 console.log(await run(`(()=>{
   const list = document.querySelector('#list');
   for (let i = 0; i < list.options.length; i++) {
@@ -290,13 +305,13 @@ console.log(await run(`(()=>{
   }
   return list.options.length + ' interactive situations passed';
 })()`));
-await call('Page.navigate', { url: pathToFileURL(directory + 'validation.html').href }); await wait(300);
+await call('Page.navigate', { url: new URL('./pages/validation.html', baseUrl).href }); await wait(300);
 console.log(await run(`(async()=>{
   const f = route => new File([JSON.stringify({ session: route, config: { route, lesson: 'exam' }, snapshots: [{ events: [{ code: 'finish' }], wrong: 0 }] })], 'test.json');
   if (!(await loadTrial(f('cityExam'))).pass) throw Error('comparison route grading');
   return 'comparison route scoring passed';
 })()`));
-await call('Page.navigate', { url: pathToFileURL(directory + 'audit.html').href }); await wait(400);
+await call('Page.navigate', { url: new URL('./pages/audit.html', baseUrl).href }); await wait(400);
 console.log(await run(`(()=>{
   const id = keyOf(selected), original = localStorage.getItem('jp-law-audit-v1');
   try {

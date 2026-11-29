@@ -24,7 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description="依基準日核對 e-Gov 版次。回傳碼 0 相同，1 有修訂，2 查核失敗。")
     parser.add_argument("--date", type=datetime.date.fromisoformat, default=datetime.date.today())
     args = parser.parse_args()
-    source = (Path(__file__).parent / "rules.js").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parent.parent / "public" / "data" / "rules.js").read_text(encoding="utf-8")
     start = source.index("const LAW_SOURCES = ") + len("const LAW_SOURCES = ")
     entries, _ = json.JSONDecoder().raw_decode(source[start:])
     rows = []

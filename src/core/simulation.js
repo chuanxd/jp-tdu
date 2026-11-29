@@ -1,5 +1,3 @@
-'use strict';
-
 // Coordinates are metres, heading clockwise from world +z, speed in m/s.
 const dt = 1 / 60;
 const ruleVersion = 'JP-training-2026-11-28.1';
@@ -445,4 +443,8 @@ function step(state,input={},config={}) {
   return state;
 }
 function outcome(state) {return state.terminal||'';}
-if(typeof module!=='undefined')module.exports={routes,dt,initialState,step,roadAt,pointAt,sectionAt,hazardsAt,effectiveGrip,scenarioActors,signalAspect,outcome,ruleVersion};
+export {
+  dt, ruleVersion, vehicleModels, vehicleFor, surfaces, blackIceGrip, routes, routeFor,
+  pointAt, hazardsAt, effectiveGrip, sectionAt, roadAt, initialState, signalAspect,
+  scenarioActors, frontProgress, step, outcome
+};

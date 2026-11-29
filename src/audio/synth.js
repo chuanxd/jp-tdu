@@ -1,5 +1,3 @@
-'use strict';
-
 // Offline Web Audio synthesizer for realistic Japanese winter RHD immersion:
 // CVT engine hum, snow/tire road noise, ABS/skid pulse, turn signal relay,
 // wiper swish, shoulder/snowbank rumble, and Fumikiri (踏切) crossing bells.
@@ -190,3 +188,5 @@ const simAudio = (() => {
 
   return { start, stop, update, setMuted, isMuted, coachChime };
 })();
+
+export { simAudio };

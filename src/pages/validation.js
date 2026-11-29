@@ -1,3 +1,5 @@
+import { dt, frontProgress, initialState, pointAt, roadAt, routes, ruleVersion } from '../core/simulation.js';
+import { drawScene } from '../render/scene.js';
 'use strict';
 const byId=id=>document.getElementById(id);
 function download(name,result){
@@ -64,3 +66,5 @@ byId('record').onclick=async()=>{
 };
 byId('download').onclick=()=>download('前後測研究摘要.json',trials);
 summarize();
+
+Object.defineProperty(window, 'loadTrial', { value: loadTrial });

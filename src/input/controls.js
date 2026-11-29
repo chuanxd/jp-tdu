@@ -1,5 +1,3 @@
-'use strict';
-
 const controls = (() => {
   const layouts = {
     arrows: {
@@ -215,3 +213,5 @@ const controls = (() => {
     usesPad(index) { return padIndex === index; }
   };
 })();
+
+export { controls };

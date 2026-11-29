@@ -1,3 +1,9 @@
+import * as simulation from '../core/simulation.js';
+import { drawScene } from '../render/scene.js';
+import { controls } from '../input/controls.js';
+import { simAudio } from '../audio/synth.js';
+import { jpHandbook } from '../handbook/handbook.js';
+const { dt, frontProgress, initialState, outcome, roadAt, routes, ruleVersion, step } = simulation;
 'use strict';
 
 const el = id => document.getElementById(id);
@@ -937,3 +943,28 @@ el('importRun').onchange = async e => {
   }
   e.target.value = '';
 };
+
+// Hooks used by the repository's browser smoke test.
+Object.defineProperties(window, {
+  el: { value: el },
+  controls: { value: controls },
+  handbook: { value: handbook },
+  openReference: { value: openReference },
+  routes: { value: routes },
+  simAudio: { value: simAudio },
+  initialState: { value: initialState },
+  drawScene: { value: drawScene },
+  setup: { value: setup },
+  snapshots: { value: snapshots },
+  seek: { value: seek },
+  start: { value: start },
+  version: { value: version },
+  commands: { value: commands },
+  review: { value: review },
+  pause: { value: pause },
+  accessories: { get: () => accessories },
+  session: { get: () => session },
+  state: { get: () => state },
+  mode: { get: () => mode },
+  config: { get: () => config }
+});
